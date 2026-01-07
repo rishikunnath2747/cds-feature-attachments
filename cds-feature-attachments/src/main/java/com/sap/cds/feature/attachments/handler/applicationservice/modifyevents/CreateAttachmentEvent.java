@@ -15,9 +15,7 @@ import com.sap.cds.feature.attachments.service.model.service.AttachmentModificat
 import com.sap.cds.feature.attachments.service.model.service.CreateAttachmentInput;
 import com.sap.cds.ql.cqn.Path;
 import com.sap.cds.reflect.CdsAnnotation;
-import com.sap.cds.reflect.CdsElement;
 import com.sap.cds.reflect.CdsEntity;
-import com.sap.cds.reflect.CdsModel;
 import com.sap.cds.services.EventContext;
 import com.sap.cds.services.ServiceException;
 import com.sap.cds.services.changeset.ChangeSetListener;
@@ -104,24 +102,18 @@ public class CreateAttachmentEvent implements ModifyAttachmentEvent {
     String entityName = attachmentEntity.getQualifiedName();
     logger.info("validateAttachmentSize called for entity: {}", entityName);
     
-    // First, try to find annotation on the composition element (like SDMUtils does for @SDM.Attachments)
-    // This allows inline syntax: Composition of many Attachments @Validation.Maximum: '1MB'
-    Optional<CdsAnnotation<Object>> validationMaxAnnotation = findAnnotationOnComposition(eventContext);
-    
-    // If not found on composition, check the content element for backward compatibility
-    // This supports: annotate Books.attachments with { content @Validation.Maximum: '1MB'; }
-    if (validationMaxAnnotation.isEmpty()) {
-      var contentElement = attachmentEntity.findElement(MediaData.CONTENT);
-      if (contentElement.isEmpty()) {
-        logger.info("No content element found for entity: {}, skipping size validation", entityName);
-        return;
-      }
-      validationMaxAnnotation = contentElement.get().findAnnotation("Validation.Maximum");
+    var contentElement = attachmentEntity.findElement(MediaData.CONTENT);
+    if (contentElement.isEmpty()) {
+      logger.info("No content element found for entity: {}, skipping size validation", entityName);
+      return;
     }
 
-    // If no annotation is present on either location, allow any size
+    Optional<CdsAnnotation<Object>> validationMaxAnnotation =
+        contentElement.get().findAnnotation("Validation.Maximum");
+
+    // If no annotation is present, allow any size
     if (validationMaxAnnotation.isEmpty()) {
-      logger.info("No @Validation.Maximum annotation found for entity: {}, allowing any size", entityName);
+      logger.info("No @Validation.Maximum annotation found on content element for entity: {}, allowing any size", entityName);
       return;
     }
 
@@ -172,80 +164,19 @@ public class CreateAttachmentEvent implements ModifyAttachmentEvent {
   }
 
   /**
-   * Finds the @Validation.Maximum annotation on the composition element by looking at the
-   * parent entity's compositions (same approach as SDMUtils for @SDM.Attachments).
-   * This allows inline syntax like: Composition of many Attachments @Validation.Maximum: '1MB'
-   *
-   * @param eventContext The event context to get the model and attachment entity
-   * @return The annotation if found on the composition element
-   */
-  private Optional<CdsAnnotation<Object>> findAnnotationOnComposition(EventContext eventContext) {
-    CdsEntity attachmentEntity = eventContext.getTarget();
-    CdsModel model = eventContext.getModel();
-    String attachmentQualifiedName = attachmentEntity.getQualifiedName();
-    
-    logger.info("Looking for @Validation.Maximum annotation on composition for attachment entity: {}", 
-        attachmentQualifiedName);
-    
-    // Extract parent entity name from qualified name (e.g., "AdminService.Books" from "AdminService.Books.attachments")
-    int lastDot = attachmentQualifiedName.lastIndexOf('.');
-    if (lastDot == -1) {
-      logger.info("No parent entity found in qualified name: {}", attachmentQualifiedName);
-      return Optional.empty();
-    }
-    
-    String parentQualifiedName = attachmentQualifiedName.substring(0, lastDot);
-    String compositionName = attachmentQualifiedName.substring(lastDot + 1);
-    logger.info("Parent entity: {}, composition name: {}", parentQualifiedName, compositionName);
-    
-    // Get the parent entity from the model
-    Optional<CdsEntity> parentEntityOpt = model.findEntity(parentQualifiedName);
-    if (parentEntityOpt.isEmpty()) {
-      logger.info("Parent entity not found in model: {}", parentQualifiedName);
-      return Optional.empty();
-    }
-    
-    CdsEntity parentEntity = parentEntityOpt.get();
-    
-    // Get the specific composition element by name
-    Optional<CdsElement> compositionOpt = parentEntity.findElement(compositionName);
-    if (compositionOpt.isEmpty()) {
-      logger.info("Composition '{}' not found in parent entity '{}'", compositionName, parentQualifiedName);
-      return Optional.empty();
-    }
-    
-    CdsElement composition = compositionOpt.get();
-    
-    // Check for @Validation.Maximum annotation on the composition element
-    Optional<CdsAnnotation<Object>> annotation = composition.findAnnotation("Validation.Maximum");
-    if (annotation.isPresent()) {
-      logger.info("Found @Validation.Maximum annotation on composition element: {}.{}",
-          parentQualifiedName, compositionName);
-    } else {
-      logger.info("No @Validation.Maximum annotation found on composition: {}.{}", 
-          parentQualifiedName, compositionName);
-    }
-    
-    return annotation;
-  }
-
-  /**
    * Formats the maximum size for display in error messages.
    *
-   * @param eventContext The event context to get the model and attachment entity
+   * @param eventContext The event context to get the attachment entity
    * @return Formatted size string (e.g., "10MB")
    */
   private String getMaxSizeFormatted(EventContext eventContext) {
-    // Check composition element first
-    Optional<CdsAnnotation<Object>> validationMaxAnnotation = findAnnotationOnComposition(eventContext);
-    
-    // Fall back to content element
-    if (validationMaxAnnotation.isEmpty()) {
-      var contentElement = eventContext.getTarget().findElement(MediaData.CONTENT);
-      if (contentElement.isPresent()) {
-        validationMaxAnnotation = contentElement.get().findAnnotation("Validation.Maximum");
-      }
+    var contentElement = eventContext.getTarget().findElement(MediaData.CONTENT);
+    if (contentElement.isEmpty()) {
+      return "unlimited";
     }
+
+    Optional<CdsAnnotation<Object>> validationMaxAnnotation =
+        contentElement.get().findAnnotation("Validation.Maximum");
 
     if (validationMaxAnnotation.isEmpty()) {
       return "unlimited";
